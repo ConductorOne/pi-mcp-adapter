@@ -270,6 +270,8 @@ export interface OAuthConfig {
   clientId?: string;
   /** Client secret for confidential clients */
   clientSecret?: string;
+  /** Name of an environment variable to read the client secret from (preferred over inline clientSecret) */
+  clientSecretEnv?: string;
   /** Requested OAuth scopes */
   scope?: string;
   /** Exact authorization-code redirect URI for pre-registered clients */
@@ -278,6 +280,51 @@ export interface OAuthConfig {
   clientName?: string;
   /** Client homepage URI for dynamic registration */
   clientUri?: string;
+}
+
+/**
+ * Cross-App Access (XAA / ID-JAG) identity-provider connection.
+ *
+ * A single IdP connection, shared by every server with `auth: "xaa"`. It
+ * identifies the agent at the IdP that mints ID-JAGs (RFC 8693 token exchange,
+ * `requested_token_type=...:id-jag`) and describes how the subject id_token is
+ * obtained.
+ */
+export interface XaaIdpConnection {
+  /** IdP issuer URL. The token-exchange endpoint is discovered from it (RFC 8414). */
+  issuer: string;
+  /** The agent's confidential client id AT the IdP (authenticates the token exchange). */
+  clientId: string;
+  /** The agent's client secret at the IdP (inline; discouraged — prefer clientSecretEnv). */
+  clientSecret?: string;
+  /** Name of an environment variable holding the IdP client secret (preferred). */
+  clientSecretEnv?: string;
+  /** How the subject id_token is acquired. */
+  identity?: XaaIdentityConfig;
+}
+
+export interface XaaIdentityConfig {
+  /**
+   * Identity acquisition mode:
+   * - "id-token" - use a pre-obtained id_token (env/inline). Headless/CI path.
+   * - "browser"  - interactive OIDC authorization_code + PKCE sign-in.
+   * Defaults to "id-token" when an id_token source is present, else "browser".
+   */
+  mode?: "browser" | "id-token";
+  /** When mode="id-token": inline subject id_token (discouraged — prefer idTokenEnv). */
+  idToken?: string;
+  /** When mode="id-token": name of an environment variable holding the id_token. */
+  idTokenEnv?: string;
+  /** When mode="browser": loopback port for the OIDC sign-in callback. */
+  callbackPort?: number;
+}
+
+/** Per-server overrides for non-discoverable XAA systems. */
+export interface XaaServerConfig {
+  /** Override the system authorization-server issuer if PRM/RFC-8414 discovery is unavailable. */
+  authorizationServer?: string;
+  /** Explicit RFC-8693 `resource` parameter (must be allow-listed by the resource server). */
+  resource?: string;
 }
 
 // Server configuration
@@ -289,22 +336,29 @@ export interface ServerEntry {
   // HTTP fields
   url?: string;
   headers?: Record<string, string>;
-  /** 
+  /**
    * Authentication type:
    * - 'oauth' - Use OAuth 2.1 (auto-discovers endpoints, supports dynamic client registration)
    * - 'bearer' - Use static Bearer token
+   * - 'xaa' - Use Cross-App Access (ID-JAG token exchange). Requires settings.xaa.
    * - false - Disable authentication
    * If not specified and url is present, OAuth will be auto-detected
    */
-  auth?: "oauth" | "bearer" | false;
+  auth?: "oauth" | "bearer" | "xaa" | false;
   bearerToken?: string;
   bearerTokenEnv?: string;
-  /** 
+  /**
    * OAuth configuration (optional).
    * If not provided, the SDK will attempt dynamic client registration.
    * Set to false to explicitly disable OAuth for this server.
+   *
+   * For `auth: "xaa"` this carries the agent's credentials at the *system's*
+   * authorization server (clientId + clientSecret/clientSecretEnv) and an
+   * optional `scope` for the ID-JAG.
    */
   oauth?: OAuthConfig | false;
+  /** Per-server Cross-App Access overrides (only used when auth: "xaa"). */
+  xaa?: XaaServerConfig;
   lifecycle?: "keep-alive" | "lazy" | "eager";
   idleTimeout?: number; // minutes, overrides global setting
   // Resource handling
@@ -333,6 +387,11 @@ export interface McpSettings {
    * instruction when unset.
    */
   authRequiredMessage?: string;
+  /**
+   * Cross-App Access identity-provider connection, shared by all servers with
+   * `auth: "xaa"`. See {@link XaaIdpConnection}.
+   */
+  xaa?: XaaIdpConnection;
 }
 
 // Root config

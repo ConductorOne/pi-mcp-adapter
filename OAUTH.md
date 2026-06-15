@@ -345,6 +345,73 @@ const transport = new StreamableHTTPClientTransport(url, {
 })
 ```
 
+## Cross-App Access (XAA / ID-JAG)
+
+Cross-App Access is an additional, non-interactive auth strategy that sits beside
+OAuth. Instead of holding a long-lived key or running a browser OAuth dance per
+system, the adapter exchanges a subject id_token for a short-lived, scoped token
+specific to each MCP server, using open standards (RFC 8693 token exchange, the
+ID-JAG / Identity Assertion Authorization Grant, and RFC 7523 jwt-bearer).
+
+Enable it per server with `auth: "xaa"` plus a shared `settings.xaa` IdP
+connection — see the [README](./README.md#cross-app-access-xaa--id-jag) for the
+config shape. There is no env-var feature gate.
+
+### The chain (per tool call, cache-warm short-circuits)
+
+```
+pi tool call
+  → transport attaches the cached system token (McpXaaProvider.tokens())
+  → on miss/401:
+      1. id_token        ← settings.xaa.identity (id-token env/inline, or browser OIDC)
+      2. {as_issuer}     ← RFC 9728 PRM on the MCP URL (path-aware)
+      3. ID-JAG          ← RFC 8693 token exchange at the IdP (audience = as_issuer)   [leg 1]
+      4. system_token    ← RFC 7523 jwt-bearer redeem at the system AS                  [leg 2]
+      5. attach Bearer <system_token> → call tool                                       [leg 3]
+```
+
+The token attached to the transport is the **system AS's** access token (leg-2
+output), never the ID-JAG (an intermediate assertion, `token_type` `N_A`).
+
+### How it maps onto the SDK
+
+`McpXaaProvider implements OAuthClientProvider` and is wired into the transport
+exactly where `McpOAuthProvider` is. Because the SDK already performs RFC-9728
+discovery and the token POST on a 401, the provider reuses that wiring:
+
+- the SDK discovers the system AS (path-aware PRM) and its token endpoint;
+- `prepareTokenRequest()` acquires identity and mints the ID-JAG at the IdP
+  (leg 1), returning the `jwt-bearer` request body;
+- the SDK POSTs that to the system AS with `addClientAuthentication` supplying
+  the per-server system-AS client credentials (leg 2);
+- `tokens()` then returns the cached system token; `invalidateCredentials("tokens")`
+  clears it so a 401 re-runs the chain.
+
+`ensureSystemToken()` runs the whole chain directly (both legs) for the
+auto-auth path and for headless use.
+
+### Interop notes
+
+- **Path-aware PRM.** The PRM for `<origin>/mcp` lives at
+  `<origin>/.well-known/oauth-protected-resource/mcp` and its `resource` must
+  equal the exact MCP URL. A bare-origin probe fails for a path-containing
+  endpoint.
+- **Liberal AS metadata.** A jwt-bearer-only authorization server may omit
+  `authorization_endpoint`; discovery does not require it.
+- **Scope default.** With no `oauth.scope` configured the adapter sends no
+  `scope` on the token exchange and relies on the IdP to grant the subject's
+  full held set. Set `oauth.scope` to narrow the request.
+- **Self-signed system AS.** As a Node client, the adapter honors
+  `NODE_EXTRA_CA_CERTS` for on-prem/dev systems with private certificates.
+
+### XAA modules
+
+- `xaa-discovery.ts` - RFC 9728 (path-aware) + RFC 8414 discovery
+- `xaa-identity.ts` - subject id_token acquisition (id-token injection / browser OIDC)
+- `xaa-token-exchange.ts` - ID-JAG mint (leg 1) + jwt-bearer redeem (leg 2)
+- `mcp-xaa-provider.ts` - SDK `OAuthClientProvider` running the chain
+- `xaa-config.ts` - per-server provider config from a `ServerEntry`
+
 ## References
 
 - [MCP SDK Documentation](https://github.com/modelcontextprotocol/typescript-sdk)
@@ -353,3 +420,6 @@ const transport = new StreamableHTTPClientTransport(url, {
 - [PKCE (RFC 7636)](https://datatracker.ietf.org/doc/html/rfc7636)
 - [Dynamic Client Registration (RFC 7591)](https://datatracker.ietf.org/doc/html/rfc7591)
 - [OAuth Protected Resource Metadata (RFC 9728)](https://datatracker.ietf.org/doc/html/rfc9728)
+- [OAuth 2.0 Token Exchange (RFC 8693)](https://datatracker.ietf.org/doc/html/rfc8693)
+- [JWT Profile for Authorization Grants (RFC 7523)](https://datatracker.ietf.org/doc/html/rfc7523)
+- [Authorization Server Metadata (RFC 8414)](https://datatracker.ietf.org/doc/html/rfc8414)

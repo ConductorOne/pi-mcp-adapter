@@ -20,6 +20,7 @@ vi.mock("../server-manager.ts", () => ({
   McpServerManager: vi.fn().mockImplementation(function (this: any) {
     this.setSamplingConfig = vi.fn();
     this.setElicitationConfig = vi.fn();
+    this.setXaaConnection = vi.fn();
     this.getConnection = vi.fn();
     this.connect = vi.fn();
     mocks.managers.push(this);

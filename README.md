@@ -124,14 +124,17 @@ Pi-specific files are the write targets for imported or shared global servers wh
 | `cwd` | Working directory; supports `${VAR}`, `$env:VAR`, and `~` expansion |
 | `url` | HTTP endpoint (StreamableHTTP with SSE fallback) |
 | `headers` | HTTP headers; supports `${VAR}` and `$env:VAR` interpolation |
-| `auth` | `"bearer"` or `"oauth"` |
+| `auth` | `"bearer"`, `"oauth"`, or `"xaa"` (Cross-App Access / ID-JAG) |
 | `oauth.grantType` | `"authorization_code"` (default) or `"client_credentials"` for non-interactive machine auth |
-| `oauth.clientId` | Pre-registered OAuth client ID; dynamic registration is used when omitted |
+| `oauth.clientId` | Pre-registered OAuth client ID; dynamic registration is used when omitted. For `auth: "xaa"` this is the agent's client id at the *system's* authorization server. |
 | `oauth.clientSecret` | OAuth client secret for confidential clients |
-| `oauth.scope` | Requested OAuth scopes |
+| `oauth.clientSecretEnv` | Name of an environment variable to read the client secret from (preferred over inline `clientSecret`) |
+| `oauth.scope` | Requested OAuth scopes. For `auth: "xaa"`, the scope of the requested ID-JAG (omit to inherit the subject's full held grant). |
 | `oauth.redirectUri` | Exact localhost redirect URI for browser OAuth, including port and path, for providers that pre-register callbacks |
 | `oauth.clientName` | Client display name advertised during dynamic registration |
 | `oauth.clientUri` | Client homepage URI advertised during dynamic registration |
+| `xaa.authorizationServer` | (XAA) Override the system authorization-server issuer when PRM/RFC-8414 discovery is unavailable |
+| `xaa.resource` | (XAA) Explicit RFC-8693 `resource` parameter (must be allow-listed by the resource server) |
 | `bearerToken` / `bearerTokenEnv` | Token or env var name; `bearerToken` supports `${VAR}` and `$env:VAR` interpolation |
 | `lifecycle` | `"lazy"` (default), `"eager"`, or `"keep-alive"` |
 | `idleTimeout` | Minutes before idle disconnect (overrides global) |
@@ -190,8 +193,74 @@ You can also pass only the `code` query parameter with `args: '{"code":"..."}'`.
 | `sampling` | Allow MCP servers to sample through Pi models, honoring `modelPreferences.hints` before current/default fallback (default: true when UI approval is available). |
 | `samplingAutoApprove` | Skip sampling confirmation prompts. Required for sampling in non-UI sessions (default: false). |
 | `elicitation` | Allow MCP servers to request user input through Pi dialogs (default: true when Pi UI is available). |
+| `xaa` | Cross-App Access identity-provider connection, shared by all servers with `auth: "xaa"`. See [Cross-App Access](#cross-app-access-xaa--id-jag). |
 
 Per-server `idleTimeout` overrides the global setting.
+
+### Cross-App Access (XAA / ID-JAG)
+
+Cross-App Access lets the adapter obtain a short-lived, scoped token for a remote
+MCP server through a standards-based token-exchange chain instead of holding a
+long-lived API key or running a full interactive OAuth dance per system. You
+configure **one** identity-provider (IdP) connection, plus per-server credentials
+at each system's authorization server (AS); the adapter then runs, silently and
+on demand:
+
+1. **PRM discovery** (RFC 9728, path-aware) of the MCP URL → the system AS;
+2. **ID-JAG mint** at the IdP (RFC 8693 token exchange,
+   `requested_token_type=...:id-jag`) for that AS as the audience;
+3. **jwt-bearer redeem** at the system AS (RFC 7523) → the system's own access token;
+4. the system access token is attached to the MCP transport as the Bearer.
+
+It is opt-in purely by setting `auth: "xaa"` on a server and providing a
+`settings.xaa` block — there is no env-var feature gate. XAA applies to HTTP/SSE
+servers only.
+
+**Two credentials, two tiers:**
+
+- `settings.xaa` — the agent's confidential client **at the IdP** (issuer +
+  clientId + secret), shared by every XAA server, plus how the subject id_token
+  is obtained.
+- per-server `oauth.clientId` / `oauth.clientSecretEnv` — the agent's client
+  **at that system's AS**, used to redeem the ID-JAG.
+
+```json
+{
+  "settings": {
+    "autoAuth": true,
+    "xaa": {
+      "issuer": "https://acme.example-idp.com",
+      "clientId": "agent-idp-client-id",
+      "clientSecretEnv": "PI_XAA_IDP_CLIENT_SECRET",
+      "identity": { "mode": "id-token", "idTokenEnv": "PI_XAA_ID_TOKEN" }
+    }
+  },
+  "mcpServers": {
+    "widgets": {
+      "url": "https://api.example.com/mcp",
+      "auth": "xaa",
+      "oauth": {
+        "clientId": "agent-client-at-example",
+        "clientSecretEnv": "PI_WIDGETS_AS_CLIENT_SECRET",
+        "scope": "read:widgets"
+      }
+    }
+  }
+}
+```
+
+**Identity modes** (`settings.xaa.identity.mode`):
+
+- `"id-token"` — supply a pre-obtained subject id_token via `idTokenEnv` (or
+  inline `idToken`). The headless / CI path. The id_token's `aud` must equal
+  `settings.xaa.clientId`.
+- `"browser"` — interactive OIDC sign-in against the IdP, reusing the loopback
+  callback server. For attended TUI use.
+
+Omit `oauth.scope` to request the subject's full held grant (the IdP decides the
+effective scope); set it to narrow the request. Secrets are read from
+environment variables at runtime and never written to a config file. See
+[OAUTH.md](./OAUTH.md#cross-app-access-xaa--id-jag) for the full design.
 
 ### MCP Elicitation
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
   supportsOAuth: vi.fn(),
+  usesXaa: vi.fn(),
   lazyConnect: vi.fn(),
   updateServerMetadata: vi.fn(),
   updateMetadataCache: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../mcp-auth-flow.ts", () => ({
   authenticate: mocks.authenticate,
   supportsOAuth: mocks.supportsOAuth,
+  usesXaa: mocks.usesXaa,
 }));
 
 vi.mock("../init.ts", () => ({

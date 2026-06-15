@@ -6,6 +6,7 @@ type OAuthProviderLike = {
     redirect_uris?: string[];
     client_name?: string;
     client_uri?: string;
+    grant_types?: string[];
   };
 };
 
@@ -140,5 +141,40 @@ describe("McpServerManager HTTP bearer auth", () => {
     expect(authProvider?.clientMetadata?.redirect_uris).toEqual(["http://127.0.0.1:3118/callback"]);
     expect(authProvider?.clientMetadata?.client_name).toBe("Custom MCP");
     expect(authProvider?.clientMetadata?.client_uri).toBe("https://example.com/custom-mcp");
+  });
+
+  it("wires an XAA auth provider for auth:'xaa' servers", async () => {
+    const { McpServerManager } = await import("../server-manager.ts");
+
+    const manager = new McpServerManager();
+    manager.setXaaConnection({
+      issuer: "https://idp.example.com",
+      clientId: "agent-idp-client",
+      clientSecret: "idp-secret",
+      identity: { mode: "id-token", idToken: "header.payload.sig" },
+    });
+    await manager.connect("xaa-server", {
+      url: "https://api.example.com/mcp",
+      auth: "xaa",
+      oauth: { clientId: "agent-at-system", clientSecret: "as-secret" },
+    });
+
+    const authProvider = mocks.httpTransports.at(-1)!.options.authProvider;
+    // XAA is non-interactive: no redirect URL, advertises the jwt-bearer grant.
+    expect(authProvider?.redirectUrl).toBeUndefined();
+    expect(authProvider?.clientMetadata?.grant_types).toContain("urn:ietf:params:oauth:grant-type:jwt-bearer");
+  });
+
+  it("fails fast when an xaa server has no settings.xaa IdP connection", async () => {
+    const { McpServerManager } = await import("../server-manager.ts");
+
+    const manager = new McpServerManager();
+    await expect(
+      manager.connect("xaa-server", {
+        url: "https://api.example.com/mcp",
+        auth: "xaa",
+        oauth: { clientId: "agent-at-system", clientSecret: "as-secret" },
+      }),
+    ).rejects.toThrow(/no settings.xaa IdP connection/);
   });
 });

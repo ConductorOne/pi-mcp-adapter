@@ -14,12 +14,15 @@ import type {
   ServerDefinition,
   ServerStreamResultPatchNotification,
   Transport,
+  XaaIdpConnection,
 } from "./types.ts";
 import { serverStreamResultPatchNotificationSchema } from "./types.ts";
 import { resolveNpxBinary } from "./npx-resolver.ts";
 import { logger } from "./logger.ts";
 import { McpOAuthProvider } from "./mcp-oauth-provider.ts";
-import { extractOAuthConfig, supportsOAuth } from "./mcp-auth-flow.ts";
+import { McpXaaProvider } from "./mcp-xaa-provider.ts";
+import { buildXaaProviderConfig } from "./xaa-config.ts";
+import { extractOAuthConfig, supportsOAuth, usesXaa } from "./mcp-auth-flow.ts";
 import { registerSamplingHandler, type ServerSamplingConfig } from "./sampling-handler.ts";
 import {
   handleUrlElicitation,
@@ -47,10 +50,16 @@ export class McpServerManager {
   private uiStreamListeners = new Map<string, UiStreamListener>();
   private samplingConfig: ServerSamplingConfig | undefined;
   private elicitationConfig: ServerElicitationConfig | undefined;
+  private xaaConnection: XaaIdpConnection | undefined;
   private acceptedUrlElicitations = new Map<string, Set<string>>();
 
   setSamplingConfig(config: ServerSamplingConfig | undefined): void {
     this.samplingConfig = config;
+  }
+
+  /** Set the shared Cross-App Access IdP connection (settings.xaa). */
+  setXaaConnection(connection: XaaIdpConnection | undefined): void {
+    this.xaaConnection = connection;
   }
 
   setElicitationConfig(config: ServerElicitationConfig | undefined): void {
@@ -138,8 +147,8 @@ export class McpServerManager {
         status: "connected",
       };
     } catch (error) {
-      // Check for UnauthorizedError - server requires OAuth
-      if (error instanceof UnauthorizedError && supportsOAuth(definition)) {
+      // Check for UnauthorizedError - server requires OAuth or XAA
+      if (error instanceof UnauthorizedError && (supportsOAuth(definition) || usesXaa(definition))) {
         // Clean up both client and transport before reporting needs-auth.
         await client.close().catch(() => {});
         await transport.close().catch(() => {});
@@ -251,9 +260,21 @@ export class McpServerManager {
     // Create request init with headers (Authorization now included for bearer auth)
     const requestInit = Object.keys(headers).length > 0 ? { headers } : undefined;
 
-    // For OAuth servers, create an auth provider
-    let authProvider: McpOAuthProvider | undefined;
-    if (supportsOAuth(definition)) {
+    // For OAuth/XAA servers, create an auth provider
+    let authProvider: McpOAuthProvider | McpXaaProvider | undefined;
+    if (usesXaa(definition)) {
+      if (!this.xaaConnection) {
+        throw new Error(
+          `Server "${serverName}" uses auth: "xaa" but no settings.xaa IdP connection is configured.`,
+        );
+      }
+      authProvider = new McpXaaProvider(
+        serverName,
+        definition.url!,
+        this.xaaConnection,
+        buildXaaProviderConfig(definition),
+      );
+    } else if (supportsOAuth(definition)) {
       const oauthConfig = extractOAuthConfig(definition);
       authProvider = new McpOAuthProvider(
         serverName,

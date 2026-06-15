@@ -9,7 +9,9 @@ import { buildToolMetadata, getToolNames, findToolByName, formatSchema } from ".
 import { transformMcpContent } from "./tool-registrar.ts";
 import { maybeStartUiSession, type UiSessionRuntime } from "./ui-session.ts";
 import { formatAuthRequiredMessage, truncateAtWord } from "./utils.ts";
-import { authenticate, completeAuthFromInput, startAuth, supportsOAuth } from "./mcp-auth-flow.ts";
+import { authenticate, completeAuthFromInput, startAuth, supportsOAuth, usesXaa } from "./mcp-auth-flow.ts";
+import { McpXaaProvider } from "./mcp-xaa-provider.ts";
+import { buildXaaProviderConfig } from "./xaa-config.ts";
 
 type ProxyToolResult = AgentToolResult<Record<string, unknown>>;
 
@@ -82,7 +84,31 @@ async function attemptAutoAuth(
   }
 
   const definition = state.config.mcpServers[serverName];
-  if (!definition || !supportsOAuth(definition) || !definition.url) {
+  if (!definition || !definition.url) {
+    return { status: "skipped" };
+  }
+
+  // XAA is non-interactive: run the ID-JAG chain directly and cache the system
+  // token so the subsequent reconnect attaches it. Allowed in headless sessions.
+  if (usesXaa(definition)) {
+    const idp = state.config.settings?.xaa;
+    if (!idp) {
+      return {
+        status: "failed",
+        message: getAuthFailedMessage(state, serverName, "no settings.xaa IdP connection is configured"),
+      };
+    }
+    try {
+      const provider = new McpXaaProvider(serverName, definition.url, idp, buildXaaProviderConfig(definition));
+      await provider.ensureSystemToken();
+      return { status: "success" };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { status: "failed", message: getAuthFailedMessage(state, serverName, message) };
+    }
+  }
+
+  if (!supportsOAuth(definition)) {
     return { status: "skipped" };
   }
 

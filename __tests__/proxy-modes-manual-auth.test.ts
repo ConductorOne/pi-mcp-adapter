@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   completeAuthFromInput: vi.fn(),
   startAuth: vi.fn(),
   supportsOAuth: vi.fn(),
+  usesXaa: vi.fn(),
   lazyConnect: vi.fn(),
   updateServerMetadata: vi.fn(),
   updateMetadataCache: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("../mcp-auth-flow.ts", () => ({
   completeAuthFromInput: mocks.completeAuthFromInput,
   startAuth: mocks.startAuth,
   supportsOAuth: mocks.supportsOAuth,
+  usesXaa: mocks.usesXaa,
 }));
 
 vi.mock("../init.ts", () => ({

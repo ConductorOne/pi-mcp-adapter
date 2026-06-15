@@ -189,7 +189,34 @@ export function loadMcpConfig(overridePath?: string, cwd = process.cwd()): McpCo
     config = mergeConfigs(config, expandImports(loaded, cwd));
   }
 
+  warnOnInvalidXaaConfig(config);
+
   return config;
+}
+
+/**
+ * Surface common XAA misconfigurations early (non-fatal). The chain still
+ * fails-closed at connect time with the same guidance, but warning here helps
+ * users catch a missing settings.xaa block or system-AS clientId up front.
+ */
+function warnOnInvalidXaaConfig(config: McpConfig): void {
+  const xaaServers = Object.entries(config.mcpServers).filter(([, def]) => def?.auth === "xaa");
+  if (xaaServers.length === 0) return;
+
+  if (!config.settings?.xaa) {
+    console.warn(
+      `MCP config: ${xaaServers.length} server(s) use auth: "xaa" but settings.xaa (the IdP connection) is not configured.`,
+    );
+  }
+  for (const [name, def] of xaaServers) {
+    if (!def.url) {
+      console.warn(`MCP config: server "${name}" uses auth: "xaa" but has no url (XAA requires an HTTP endpoint).`);
+    }
+    const oauth = def.oauth ? def.oauth : undefined;
+    if (!oauth?.clientId) {
+      console.warn(`MCP config: server "${name}" uses auth: "xaa" but has no oauth.clientId (system-AS client id).`);
+    }
+  }
 }
 
 function getConfigSources(overridePath?: string, cwd = process.cwd()): ConfigSourceSpec[] {
