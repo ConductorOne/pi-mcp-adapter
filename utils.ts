@@ -93,6 +93,25 @@ export function resolveBearerToken(definition: Pick<ServerEntry, "bearerToken" |
   return definition.bearerTokenEnv ? process.env[definition.bearerTokenEnv] : undefined;
 }
 
+/**
+ * Resolve a secret from an inline value (with ${VAR}/$env:VAR interpolation) or
+ * from a named environment variable. The env-var form is preferred so secrets
+ * are never persisted to a config file. Returns undefined when neither is set.
+ */
+export function resolveSecret(
+  inline: string | undefined,
+  envVar: string | undefined,
+): string | undefined {
+  if (inline !== undefined) {
+    return interpolateEnvVars(inline);
+  }
+  if (envVar) {
+    const value = process.env[envVar];
+    return value !== undefined && value !== "" ? value : undefined;
+  }
+  return undefined;
+}
+
 export function truncateAtWord(text: string, target: number): string {
   if (!text || text.length <= target) return text;
 

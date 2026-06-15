@@ -532,13 +532,24 @@ export async function removeAuth(serverName: string): Promise<void> {
 export function supportsOAuth(definition: ServerEntry): boolean {
   // OAuth requires a URL
   if (!definition.url) return false
-  
+
   // Explicitly disabled via auth: false or oauth: false
   if (definition.auth === false) return false
   if (definition.oauth === false) return false
-  
+
+  // XAA is a distinct, non-OAuth strategy
+  if (definition.auth === "xaa") return false
+
   // OAuth is enabled if auth is 'oauth' or not specified (auto-detect)
   return definition.auth === "oauth" || definition.auth === undefined
+}
+
+/**
+ * Check if a server uses Cross-App Access (XAA / ID-JAG).
+ * XAA requires an HTTP URL and is opt-in purely via `auth: "xaa"`.
+ */
+export function usesXaa(definition: ServerEntry): boolean {
+  return definition.auth === "xaa" && !!definition.url
 }
 
 /**

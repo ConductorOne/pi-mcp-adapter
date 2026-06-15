@@ -54,6 +54,7 @@ export async function initializeMcp(
       allowUrl: isTuiMode(ctx),
     });
   }
+  manager.setXaaConnection(config.settings?.xaa);
   const lifecycle = new McpLifecycleManager(manager);
   const toolMetadata = new Map<string, ToolMetadata[]>();
   const failureTracker = new Map<string, number>();

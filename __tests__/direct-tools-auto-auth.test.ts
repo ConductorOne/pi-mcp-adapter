@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getFailureAgeSeconds: vi.fn(),
   authenticate: vi.fn(),
   supportsOAuth: vi.fn(),
+  usesXaa: vi.fn(),
 }));
 
 vi.mock("../init.ts", () => ({
@@ -15,6 +16,7 @@ vi.mock("../init.ts", () => ({
 vi.mock("../mcp-auth-flow.ts", () => ({
   authenticate: mocks.authenticate,
   supportsOAuth: mocks.supportsOAuth,
+  usesXaa: mocks.usesXaa,
 }));
 
 describe("direct tools auto auth", () => {
